@@ -90,3 +90,30 @@ bool copy_file(const std::string& src, const std::string& dst) {
     out << in.rdbuf();
     return true;
 }
+
+std::string find_script(const std::string& name) {
+    const std::string exe_dir = get_executable_directory();
+    for (const std::string& dir : {
+            std::string("scripts"),
+            join_path(exe_dir, "scripts"),
+            join_path(exe_dir, "../scripts"),
+            join_path(exe_dir, "../share/OpenFinRAM/scripts")}) {
+        const std::string path = join_path(dir, name);
+        if (file_exists(path)) {
+            return path;
+        }
+    }
+    return "";
+}
+
+std::string shell_quote(const std::string& value) {
+    std::string quoted = "'";
+    for (char ch : value) {
+        if (ch == '\'') {
+            quoted += "'\\''";
+        } else {
+            quoted += ch;
+        }
+    }
+    return quoted + "'";
+}

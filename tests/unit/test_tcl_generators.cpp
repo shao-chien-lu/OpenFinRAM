@@ -20,7 +20,9 @@
 
 #include <gtest/gtest.h>
 
+#include "lvs_runner.hpp"
 #include "openroad_tcl_generator.hpp"
+#include "utils.hpp"
 #include "yosys_tcl_generator.hpp"
 
 #ifndef REPO_ROOT
@@ -135,6 +137,17 @@ TEST(OpenRoadTclGeneratorUnitTest, ParseQorReportCellArea) {
     EXPECT_NEAR(gen.get_qor_report().cell_area, 123.45, 1e-9);
 }
 
+// The program finds its Python helpers from any working directory, such as the
+// build's, where the README runs it.
+TEST(FlowScriptsUnitTest, FoundOutsideTheSourceTree) {
+    const std::filesystem::path before = std::filesystem::current_path();
+    std::filesystem::current_path(std::filesystem::temp_directory_path());
+    EXPECT_FALSE(find_script("def_to_gds.py").empty());
+    EXPECT_FALSE(find_script("mapped_verilog_to_spice.py").empty());
+    EXPECT_TRUE(find_script("no_such_script.py").empty());
+    std::filesystem::current_path(before);
+}
+
 // A failed or silent controller conversion must stop the build rather than
 // leave a partial or empty netlist for LVS (upstream PR #8).
 TEST(OpenRoadTclGeneratorUnitTest, RejectsFailedOrMissingSpiceOutput) {
@@ -157,6 +170,30 @@ TEST(OpenRoadTclGeneratorUnitTest, RejectsFailedOrMissingSpiceOutput) {
         std::filesystem::permissions(dir / "python3", std::filesystem::perms::owner_all);
         EXPECT_FALSE(gen.run_v2lvs(dir.string(), "input.v", "output.sp",
                                    (dir / "cells.cdl").string()));
+    }
+    if (path) setenv("PATH", original_path.c_str(), 1);
+    else unsetenv("PATH");
+    std::filesystem::remove_all(dir);
+}
+
+// Only open_lvs.py's exit status 1 is a mismatch, and only 0 is a match: LVS that
+// could not run says nothing about the layout.
+TEST(OpenLvsUnitTest, ResultFollowsTheExitStatus) {
+    char temporary[] = "/tmp/openfinram-lvs-XXXXXX";
+    ASSERT_NE(mkdtemp(temporary), nullptr);
+    const std::filesystem::path dir(temporary);
+    const char* path = std::getenv("PATH");
+    const std::string original_path = path ? path : "";
+    setenv("PATH", (dir.string() + ":" + original_path).c_str(), 1);
+    for (const auto& [exit_status, expected] : {
+            std::pair{0, OpenLvsResult::Match}, std::pair{1, OpenLvsResult::Mismatch},
+            std::pair{2, OpenLvsResult::NotRun}, std::pair{127, OpenLvsResult::NotRun}}) {
+        write_file((dir / "python3").string(),
+                   "#!/bin/sh\necho verdict\nexit " + std::to_string(exit_status) + "\n");
+        std::filesystem::permissions(dir / "python3", std::filesystem::perms::owner_all);
+        std::string report;
+        EXPECT_EQ(run_open_lvs("x.gds", "x.sp", "x.cdl", "x", (dir / "out").string(), &report), expected);
+        EXPECT_EQ(report, "verdict");
     }
     if (path) setenv("PATH", original_path.c_str(), 1);
     else unsetenv("PATH");

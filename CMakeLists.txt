@@ -55,18 +55,15 @@ find_package(Threads REQUIRED)
 target_link_libraries(OpenFinRAM gdstk argparse Threads::Threads)
 
 include(GNUInstallDirs)
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/scripts")
-configure_file(
-    "${CMAKE_SOURCE_DIR}/scripts/def_to_gds.py"
-    "${CMAKE_BINARY_DIR}/scripts/def_to_gds.py"
-    COPYONLY
-)
-
 install(TARGETS OpenFinRAM RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(
-    PROGRAMS "${CMAKE_SOURCE_DIR}/scripts/def_to_gds.py"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/OpenFinRAM/scripts"
-)
+# The Python helpers the program runs, where find_script() looks for them.
+foreach(script def_to_gds.py mapped_verilog_to_spice.py open_lvs.py open_lvs_report.py)
+    configure_file("${CMAKE_SOURCE_DIR}/scripts/${script}" "${CMAKE_BINARY_DIR}/scripts/${script}" COPYONLY)
+    install(PROGRAMS "${CMAKE_SOURCE_DIR}/scripts/${script}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/OpenFinRAM/scripts")
+endforeach()
+install(FILES "${CMAKE_SOURCE_DIR}/tech/klayout/asap7.lvs"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/OpenFinRAM/tech/klayout")
 
 # ---------------------------------------------------------------------------
 # Generated cell libraries. The 8T bitcell family, the wordline arrays, the 8T
@@ -138,6 +135,21 @@ if(BUILD_TESTING)
         COMMAND ${CMAKE_COMMAND} -E env bash ${CMAKE_SOURCE_DIR}/tests/run_def2gds_check.sh
     )
     set_tests_properties(def2gds_check PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+
+    # scripts/open_lvs.py on released standard cells and a small wired macro,
+    # right and wrong: a pass that cannot fail says nothing.
+    add_test(
+        NAME open_lvs_check
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/check_open_lvs.py
+    )
+    set_tests_properties(open_lvs_check PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+
+    # The generated IO blocks and wordline slices against tech/spice.
+    add_test(
+        NAME asap7_tech_lvs_check
+        COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/check_open_lvs.py --tech
+    )
+    set_tests_properties(asap7_tech_lvs_check PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
 
     # The built cell libraries in tech/gds against their recorded digests.
     add_test(

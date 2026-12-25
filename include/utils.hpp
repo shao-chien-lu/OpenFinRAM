@@ -28,4 +28,12 @@ int get_addr_width(const MainCliOptions& cli_options);
 
 bool copy_file(const std::string& src, const std::string& dst);
 
+// Path of one of this project's Python helpers, scripts/<name>, looked for in
+// the working directory, beside the executable (CMake copies them there), in
+// the tree it was built in and in the installed one. Empty if none has it.
+std::string find_script(const std::string& name);
+
+// `value` as one word of a shell command.
+std::string shell_quote(const std::string& value);
+
 #endif // UTILS_HPP

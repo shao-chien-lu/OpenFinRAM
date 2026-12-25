@@ -8,6 +8,7 @@ add_executable(unit_tests
     ${CMAKE_SOURCE_DIR}/src/yosys_tcl_generator.cpp
     ${CMAKE_SOURCE_DIR}/src/openroad_tcl_generator.cpp
     ${CMAKE_SOURCE_DIR}/src/lef_extractor.cpp
+    ${CMAKE_SOURCE_DIR}/src/lvs_runner.cpp
     ${CMAKE_SOURCE_DIR}/src/utils.cpp
 )
 

@@ -23,8 +23,9 @@ make
 ```
 
 Runs Yosys synthesis -> OpenROAD P&R/CTS/STA -> KLayout DEF->GDS streaming,
-then assembles the macro. Requires `yosys`, `openroad` (or `--openroad-path`),
-and KLayout's Python bindings — see External Dependencies.
+assembles the macro and compares it with its netlist (KLayout LVS). Requires
+`yosys`, `openroad` (or `--openroad-path`), and KLayout's Python bindings — see
+External Dependencies.
 
 Notes:
 - The commercial flow remains the default when `--openroad` is omitted; dual-port falls back to it.
@@ -33,6 +34,12 @@ Notes:
   reads the mapped Verilog with Yosys and orders each cell's pins from the CDL, so no
   licensed `v2lvs` is needed. Unknown cells or a failed conversion stop the build; there
   is no placeholder netlist.
+- LVS is transistor level and uses no licensed deck (`scripts/open_lvs.py`,
+  [scripts/README_sram_tools.md](scripts/README_sram_tools.md)). Its verdict is in
+  `results/<run>/<cell>.lvs.json`. A mismatch is reported and does not stop the
+  build. **No macro of this flow matches yet**, so its GDS is not a working
+  circuit: nothing connects the controller's outputs and supplies to the array, and
+  the fill around the controller shorts VDD to VSS.
 - STA uses routed global parasitics at TT only — a conservative implementation target, not a characterized frequency claim. Use `scripts/characterize_read.py` for the array datapath.
 
 ## 8T cell libraries
@@ -79,6 +86,11 @@ cmake -S . -B build && ctest --test-dir build --output-on-failure
   synthesis-introduced decode bugs that RTL simulation cannot see.
 - `asap7_tech_gds_check`: the built `tech/gds` libraries against their
   recorded geometry digests.
+- `open_lvs_check`: `scripts/open_lvs.py` on released standard cells and a small
+  wired macro, including an open, a short, a split supply and wrong devices it must
+  catch.
+- `asap7_tech_lvs_check`: transistor-level LVS of the generated IO blocks and
+  wordline slices against `tech/spice`.
 - `tests/run_wordline_array_check.sh`: deterministic parameterized 8T/6T
   wordline-row and array hierarchy, including a non-standard x18/mux-2 case.
 - `tests/run_8t_iocolumn_check.sh`: deterministic dual-port IO-column routing,
@@ -112,6 +124,7 @@ LEF export is native GDSTK and no longer needs Cadence Abstract or `tcsh`.
 | [OpenROAD](https://github.com/The-OpenROAD-Project/OpenROAD) | `755f5778c4` (SiliconCompiler's pin) | P&R, CTS, STA; pin `--openroad-path` |
 | ASAP7 platform | OpenROAD `platform/asap7` | LEF/lib/GDS/RC; pin `--platform-path` |
 | KLayout Python bindings (`pip install klayout`) | 0.29+ | DEF -> merged GDS streaming (`scripts/def_to_gds.py`) |
+| KLayout program (`klayout` in `PATH`, or `KLAYOUT_BIN`) | 0.30.2 | LVS (`scripts/open_lvs.py`); without it the flow warns and skips LVS |
 | `chipforge_asap7` (`pip install -r requirements-asap7.txt`) | pinned | ASAP7 device generators for the 8T/6T cell libraries, IO blocks and wordline strips |
 
 **Tests (`ctest`):**
