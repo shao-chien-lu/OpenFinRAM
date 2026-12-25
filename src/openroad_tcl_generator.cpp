@@ -12,23 +12,6 @@
 #include "plog/Log.h"
 #include "utils.hpp"
 
-namespace {
-
-std::string shell_quote(const std::string& value) {
-    std::string quoted = "'";
-    for (char ch : value) {
-        if (ch == '\'') {
-            quoted += "'\\''";
-        } else {
-            quoted += ch;
-        }
-    }
-    quoted += "'";
-    return quoted;
-}
-
-}  // namespace
-
 namespace OpenFinRAM {
 
 OpenRoadTclGenerator::OpenRoadTclGenerator() {}
@@ -399,23 +382,8 @@ bool OpenRoadTclGenerator::stream_def_to_gds(
         }
     }
 
-    std::vector<std::string> script_candidates;
-    if (!script_path.empty()) {
-        script_candidates.push_back(script_path);
-    }
-    script_candidates.push_back(join_path(get_current_dir_name(), "scripts/def_to_gds.py"));
-    script_candidates.push_back(join_path(get_executable_directory(), "scripts/def_to_gds.py"));
-    script_candidates.push_back(join_path(get_executable_directory(), "../scripts/def_to_gds.py"));
-    script_candidates.push_back(join_path(
-        get_executable_directory(), "../share/OpenFinRAM/scripts/def_to_gds.py"));
-
-    std::string converter_script;
-    for (const std::string& candidate : script_candidates) {
-        if (file_exists(candidate)) {
-            converter_script = candidate;
-            break;
-        }
-    }
+    const std::string converter_script =
+        !script_path.empty() && file_exists(script_path) ? script_path : find_script("def_to_gds.py");
     if (converter_script.empty()) {
         LOGE << "Cannot stream DEF to GDS; scripts/def_to_gds.py was not found";
         return false;
@@ -456,23 +424,22 @@ bool OpenRoadTclGenerator::run_v2lvs(const std::string& work_dir,
                    const std::string& verilog_file,
                    const std::string& spice_file,
                    const std::string& cdl_file) const {
-    auto quote = [](const std::string& value) {
-        std::string escaped = "'";
-        for (char c : value) escaped += c == '\'' ? "'\\''" : std::string(1, c);
-        return escaped + "'";
-    };
     const std::string cdl = cdl_file.empty()
         ? join_path(get_current_dir_name(), "tech/cdl/asap7sc7p5t_28_R.cdl") : cdl_file;
     if (!file_exists(cdl)) {
         LOGE << "Mapped controller conversion requires CDL: " << cdl;
         return false;
     }
-    const std::string converter = join_path(get_current_dir_name(), "scripts/mapped_verilog_to_spice.py");
-    const std::string command = "python3 " + quote(converter)
-        + " --verilog " + quote(join_path(work_dir, verilog_file))
-        + " --cdl " + quote(cdl)
-        + " --output " + quote(join_path(work_dir, spice_file))
-        + " > " + quote(join_path(work_dir, "verilog_to_spice.log")) + " 2>&1";
+    const std::string converter = find_script("mapped_verilog_to_spice.py");
+    if (converter.empty()) {
+        LOGE << "Mapped controller conversion needs scripts/mapped_verilog_to_spice.py, which was not found";
+        return false;
+    }
+    const std::string command = "python3 " + shell_quote(converter)
+        + " --verilog " + shell_quote(join_path(work_dir, verilog_file))
+        + " --cdl " + shell_quote(cdl)
+        + " --output " + shell_quote(join_path(work_dir, spice_file))
+        + " > " + shell_quote(join_path(work_dir, "verilog_to_spice.log")) + " 2>&1";
     if (std::system(command.c_str()) != 0) {
         LOGE << "Mapped controller SPICE conversion failed; see " << work_dir << "/verilog_to_spice.log";
         return false;

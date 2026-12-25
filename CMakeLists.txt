@@ -55,18 +55,13 @@ find_package(Threads REQUIRED)
 target_link_libraries(OpenFinRAM gdstk argparse Threads::Threads)
 
 include(GNUInstallDirs)
-file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/scripts")
-configure_file(
-    "${CMAKE_SOURCE_DIR}/scripts/def_to_gds.py"
-    "${CMAKE_BINARY_DIR}/scripts/def_to_gds.py"
-    COPYONLY
-)
-
 install(TARGETS OpenFinRAM RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(
-    PROGRAMS "${CMAKE_SOURCE_DIR}/scripts/def_to_gds.py"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/OpenFinRAM/scripts"
-)
+# The Python helpers the program runs, where find_script() looks for them.
+foreach(script def_to_gds.py mapped_verilog_to_spice.py)
+    configure_file("${CMAKE_SOURCE_DIR}/scripts/${script}" "${CMAKE_BINARY_DIR}/scripts/${script}" COPYONLY)
+    install(PROGRAMS "${CMAKE_SOURCE_DIR}/scripts/${script}"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/OpenFinRAM/scripts")
+endforeach()
 
 # ---------------------------------------------------------------------------
 # Generated cell libraries. The 8T bitcell family, the wordline arrays, the 8T

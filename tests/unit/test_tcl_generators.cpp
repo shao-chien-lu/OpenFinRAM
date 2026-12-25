@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include "openroad_tcl_generator.hpp"
+#include "utils.hpp"
 #include "yosys_tcl_generator.hpp"
 
 #ifndef REPO_ROOT
@@ -133,6 +134,17 @@ TEST(OpenRoadTclGeneratorUnitTest, ParseQorReportCellArea) {
     const std::string qor = golden_path("qor_report.txt");
     ASSERT_TRUE(gen.parse_qor_report(qor));
     EXPECT_NEAR(gen.get_qor_report().cell_area, 123.45, 1e-9);
+}
+
+// The program finds its Python helpers from any working directory, such as the
+// build's, where the README runs it.
+TEST(FlowScriptsUnitTest, FoundOutsideTheSourceTree) {
+    const std::filesystem::path before = std::filesystem::current_path();
+    std::filesystem::current_path(std::filesystem::temp_directory_path());
+    EXPECT_FALSE(find_script("def_to_gds.py").empty());
+    EXPECT_FALSE(find_script("mapped_verilog_to_spice.py").empty());
+    EXPECT_TRUE(find_script("no_such_script.py").empty());
+    std::filesystem::current_path(before);
 }
 
 // A failed or silent controller conversion must stop the build rather than
