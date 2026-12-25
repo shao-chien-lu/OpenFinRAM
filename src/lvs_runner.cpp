@@ -2,6 +2,7 @@
 
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include <cerrno>
 #include <cstdlib>
@@ -116,6 +117,46 @@ bool run_lvs(const std::string& project_root,
     }
 
     return ok;
+}
+
+OpenLvsResult run_open_lvs(const std::string& layout_path,
+                           const std::string& netlist_path,
+                           const std::string& cdl_path,
+                           const std::string& cell_name,
+                           const std::string& out_dir,
+                           std::string* report) {
+    const std::string script = find_script("open_lvs.py");
+    if (script.empty()) {
+        *report = "scripts/open_lvs.py was not found";
+        return OpenLvsResult::NotRun;
+    }
+    if (!ensure_directory_exists(out_dir, report)) {
+        return OpenLvsResult::NotRun;
+    }
+    const std::string log_path = join_path(out_dir, "log_lvs.txt");
+    const std::string command = "python3 " + shell_quote(script)
+        + " --gds " + shell_quote(layout_path)
+        + " --netlist " + shell_quote(netlist_path)
+        + " --cdl " + shell_quote(cdl_path)
+        + " --cell " + shell_quote(cell_name)
+        + " --keep ctrl_decode --timeout 900"
+        + " --out " + shell_quote(out_dir)
+        + " > " + shell_quote(log_path) + " 2>&1";
+    const int status = std::system(command.c_str());
+
+    std::ostringstream log;
+    log << std::ifstream(log_path).rdbuf();
+    *report = log.str();
+    while (!report->empty() && report->back() == '\n') {
+        report->pop_back();
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        return OpenLvsResult::Match;
+    }
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 1) {
+        return OpenLvsResult::Mismatch;
+    }
+    return OpenLvsResult::NotRun;
 }
 
 } // namespace OpenFinRAM

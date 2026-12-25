@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include "lvs_runner.hpp"
 #include "openroad_tcl_generator.hpp"
 #include "utils.hpp"
 #include "yosys_tcl_generator.hpp"
@@ -169,6 +170,30 @@ TEST(OpenRoadTclGeneratorUnitTest, RejectsFailedOrMissingSpiceOutput) {
         std::filesystem::permissions(dir / "python3", std::filesystem::perms::owner_all);
         EXPECT_FALSE(gen.run_v2lvs(dir.string(), "input.v", "output.sp",
                                    (dir / "cells.cdl").string()));
+    }
+    if (path) setenv("PATH", original_path.c_str(), 1);
+    else unsetenv("PATH");
+    std::filesystem::remove_all(dir);
+}
+
+// Only open_lvs.py's exit status 1 is a mismatch, and only 0 is a match: LVS that
+// could not run says nothing about the layout.
+TEST(OpenLvsUnitTest, ResultFollowsTheExitStatus) {
+    char temporary[] = "/tmp/openfinram-lvs-XXXXXX";
+    ASSERT_NE(mkdtemp(temporary), nullptr);
+    const std::filesystem::path dir(temporary);
+    const char* path = std::getenv("PATH");
+    const std::string original_path = path ? path : "";
+    setenv("PATH", (dir.string() + ":" + original_path).c_str(), 1);
+    for (const auto& [exit_status, expected] : {
+            std::pair{0, OpenLvsResult::Match}, std::pair{1, OpenLvsResult::Mismatch},
+            std::pair{2, OpenLvsResult::NotRun}, std::pair{127, OpenLvsResult::NotRun}}) {
+        write_file((dir / "python3").string(),
+                   "#!/bin/sh\necho verdict\nexit " + std::to_string(exit_status) + "\n");
+        std::filesystem::permissions(dir / "python3", std::filesystem::perms::owner_all);
+        std::string report;
+        EXPECT_EQ(run_open_lvs("x.gds", "x.sp", "x.cdl", "x", (dir / "out").string(), &report), expected);
+        EXPECT_EQ(report, "verdict");
     }
     if (path) setenv("PATH", original_path.c_str(), 1);
     else unsetenv("PATH");

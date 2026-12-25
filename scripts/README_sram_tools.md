@@ -52,11 +52,7 @@ bit-faithful to its ASAP7 library master. Physical-only cells inserted after
 synthesis (fillers, tapcells, routing vias) are allowlisted.
 
 This catches dropped/extra/swapped instances and corrupted cell layouts.
-It does not trace routing connectivity between instances — that remains
-open (full extraction needs Calibre or a complete Magic ASAP7 extraction
-tech; neither is available). Combined with `tests/run_equiv_check.sh`
-(netlist ≡ RTL) and OpenROAD emitting DEF and GDS from one database, the
-residual exposure is limited to routing defects.
+It does not trace connectivity between instances; `open_lvs.py` does.
 
 ```
 python3 scripts/lvs_instance_check.py \
@@ -64,6 +60,40 @@ python3 scripts/lvs_instance_check.py \
     --netlist tmp/openroad_<ts>/netlist_for_lvs.v \
     --library-gds tech/gds/asap7sc7p5t_28_R_220121a.gds
 ```
+
+## `open_lvs.py` — transistor-level LVS (no Calibre)
+
+Extracts every transistor of a layout, fin by fin, with KLayout and compares
+the circuit with its netlist. `--openroad` runs it on each finished macro;
+by hand:
+
+```
+python3 scripts/open_lvs.py --gds results/<run>/sram_x4x4x1.gds \
+    --netlist results/<run>/sram_x4x4x1.sp --cdl tech/cdl/asap7sc7p5t_28_R.cdl \
+    --cell sram_x4x4x1 --keep ctrl_decode --out tmp/lvs
+```
+
+It needs the `klayout` program (tested with 0.30.2) and no Python packages. The
+verdict is printed and written to `<out>/lvs.json`; the exit status is 0 for a
+match, 1 for a mismatch and 2 if LVS could not run. `lvs.lvsdb.gz` opens in
+KLayout's netlist browser. A mismatch names the ports that are one conductor,
+the pins of a circuit that nothing connects to, and supplies in several pieces.
+
+How it compares (`tech/klayout/asap7.lvs`):
+
+- **Metal only.** Pin-purpose shapes (datatype 251) conduct, as in ASAP7's
+  Calibre deck. A supply has to arrive in metal: the wells are kept apart from the
+  rails, so a block whose rails meet the macro's only through the well does not match.
+- **Hierarchy.** The standard cells and the `--keep` cells are compared as circuits.
+  All others are dissolved into their parents first, since an SRAM cell's
+  transistors are completed by its neighbours.
+- **Series order.** Some released cells stack a series pair differently in the GDS
+  and the CDL (`AO21x1`, `OAI21x1`, `AOI211xp5`). Each is excused only once both sides
+  are proven the same series/parallel network, and the verdict lists it.
+
+It does not check the transistors' bodies or well taps, and it is not a sign-off
+deck. Comparing is slow where many identical cells sit in one circuit: the flow gives
+each KLayout run 15 minutes, then reports that there is no verdict.
 
 ## `gen_table3_report.py` — Table III timing-comparison report
 
@@ -93,4 +123,4 @@ extracted-SPEF, multi-corner frequency characterization.
 `characterize_read` still measures the separate datapath/array and deliberately
 uses an ideal replica-timed SAE. Correlating that replica delay to the selected
 physical `sdel` taps across PVT, producing a characterized macro `.lib`, and
-transistor-level LVS remain signoff work.
+a macro that passes `open_lvs.py` remain signoff work.

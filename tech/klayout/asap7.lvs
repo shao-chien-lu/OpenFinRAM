@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2025-2026 Jeffrey Hsu
+#
+# Transistor-level LVS for ASAP7 layouts, for KLayout 0.30 or newer.
+# scripts/open_lvs.py prepares the reference and runs this; use that.
+#
+# Adapted from chipforge_asap7 (github.com/jeffhsu3/chipforge_asap7, 8309536).
+# This is not ASAP7's Calibre deck and not a sign-off claim.
+#
+#   klayout -b -r asap7.lvs -rd input=X.gds -rd topcell=X -rd schematic=X.cdl
+#           -rd report=X.lvsdb.gz -rd target_netlist=X.spice
+#           [-rd keep=GLOB,...] [-rd blank=GLOB,...]
+#
+# keep:  cells compared as circuits.  Every other cell is dissolved into its
+#        parents first, in the layout and in the reference: a bitcell's
+#        transistors are completed by its neighbours, so its layout cell never
+#        holds the circuit its subcircuit describes.
+# blank: circuits compared by their pins' names alone.
+#
+# The transistors' bodies are on two global nets of their own, PWELL and NWELL,
+# here and in the reference.  Tying the wells to the rails would join every
+# rail with a tap in the same well, and a block whose supplies reach the
+# macro's only through the wells would match.  Taps are a DRC question.
+
+def globs(text)
+  (text || "").to_s.split(",").map(&:strip).reject(&:empty?)
+end
+
+def named?(name, patterns)
+  patterns.any? { |pattern| File.fnmatch(pattern, name, File::FNM_CASEFOLD) }
+end
+
+keep = globs($keep)
+
+# Dissolve before extraction, not after it: much faster, and KLayout 0.30's
+# hierarchical extractor stops on an internal error on some SRAM hierarchies
+# (dbHierNetworkProcessor.cc, id_new != 0).
+def dissolve(from, top, keep)
+  to = RBA::Layout::new
+  to.dbu = from.dbu
+  layers = from.layer_indexes.map { |i| [i, to.layer(from.get_info(i))] }
+  stays = {}
+  from.each_cell { |c| stays[c.cell_index] = c.name == top.name || named?(c.name, keep) }
+  made = {}
+  emit = nil
+  cell = lambda do |index|
+    unless made[index]
+      made[index] = to.create_cell(from.cell(index).name).cell_index
+      emit.call(to.cell(made[index]), from.cell(index), RBA::ICplxTrans::new, RBA::Shapes::SAll)
+    end
+    made[index]
+  end
+  emit = lambda do |out, drawn, trans, kinds|
+    layers.each { |i, j| out.shapes(j).insert(drawn.shapes(i), kinds, trans) }
+    drawn.each_inst do |inst|
+      inst.cell_inst.each_cplx_trans do |placed|
+        if stays[inst.cell_index]
+          out.insert(RBA::CellInstArray::new(cell.call(inst.cell_index), trans * placed))
+        else
+          # Without its labels: they name its own nets, not its parent's.
+          emit.call(out, from.cell(inst.cell_index), trans * placed, RBA::Shapes::SRegions)
+        end
+      end
+    end
+  end
+  merged = to.cell(cell.call(top.cell_index))
+  # A supply port is VDD or VSS however it is spelled (vdd, vdd!).
+  layers.each do |_, j|
+    merged.shapes(j).each(RBA::Shapes::STexts) do |text|
+      text.text_string = $1.upcase if text.text_string =~ /\A(vdd|vss)!?\z/i
+    end
+  end
+  to
+end
+
+drawn = RBA::Layout::new
+drawn.read($input)
+top = drawn.cell($topcell) || raise("no cell #{$topcell} in #{$input}")
+source(dissolve(drawn, top, keep), $topcell)
+
+report_lvs($report)
+target_netlist($target_netlist)
+schematic($schematic)
+deep
+
+# Purpose 251 is a pin.  ASAP7's Calibre deck reads each layer at every purpose
+# ("layer M4 40"), so a DEF pin's shape conducts, drawn metal under it or not.
+nwell, fin, gate, gcut = input(1, 0), input(2, 0), input(7, 0), input(10, 0)
+active, nselect, pselect = input(11, 0), input(12, 0), input(13, 0)
+lig, lisd, sdt, v0 = input(16, 0), input(17, 0), input(88, 0), input(18, 0)
+slvt, lvt, sramvt, boundary = input(97, 0), input(98, 0), input(110, 0), input(100, 0)
+metal_layers = [19, 20, 30, 40, 50, 60, 70, 80, 90]
+metals = metal_layers.map { |layer| input(layer, 0) + input(layer, 251) }
+texts = metal_layers.map { |layer| labels(layer, 251) }
+# V1 joins M1 to M2; above it a via has the number of its lower metal.
+vias = [21, 25, 35, 45, 55, 65, 75, 85].map { |layer| input(layer, 0) }
+
+# GCUT cuts the gates.  ASAP7 draws no substrate: BOUNDARY stands for it.
+gate_con = gate - gcut
+pwell = boundary - nwell
+channel = active & fin & gate_con
+# Source and drain are the whole ACTIVE beside the gate, one net inside a
+# series stack, as ASAP7's Calibre deck and so every released CDL has them.
+nsd = (active & nselect - nwell) - gate_con
+psd = (active & pselect & nwell) - gate_con
+
+flavours = {
+  "rvt" => lambda { |gates| gates - lvt - slvt - sramvt },
+  "lvt" => lambda { |gates| gates & lvt },
+  "slvt" => lambda { |gates| gates & slvt },
+  "sram" => lambda { |gates| gates & sramvt },
+}
+# One device a fin: the reference is written the same way (open_lvs.py).
+flavours.each do |name, only|
+  extract_devices(mos4("nmos_#{name}"), {
+    "SD" => nsd, "G" => only.call(channel & nselect - nwell), "tS" => nsd, "tD" => nsd,
+    "tG" => gate_con, "W" => pwell
+  })
+  extract_devices(mos4("pmos_#{name}"), {
+    "SD" => psd, "G" => only.call(channel & pselect & nwell), "tS" => psd, "tD" => psd,
+    "tG" => gate_con, "W" => nwell
+  })
+end
+connect_global(pwell, "PWELL")
+connect_global(nwell, "NWELL")
+
+local = lig + lisd
+gate_lig = gate_con & lig
+v0_local = v0 & local
+# The bar over a source may run on over a tap and have its contact there.
+connect(nsd, sdt)
+connect(psd, sdt)
+connect(sdt, local)
+connect(gate_con, gate_lig)
+connect(gate_lig, local)
+connect(v0_local, local)
+connect(v0_local, metals[0])
+vias.each_with_index do |via, i|
+  connect(metals[i], via)
+  connect(via, metals[i + 1])
+end
+metals.zip(texts).each { |metal, text| connect(metal, text) }
+# The top cell may have several pins of a supply for its own parent to join.
+connect_implicit("VDD")
+connect_implicit("VSS")
+
+# A cell may get a supply on several rails that its parent straps together,
+# where its subcircuit has one pin.  From the top down, make such rails one net
+# with one pin if every parent joins them.  Rails that nothing joins stay apart
+# and do not match.
+def join_supplies(circuits)
+  supply = {}
+  circuits.each_circuit_top_down.to_a.each do |circuit|
+    known = supply[circuit.name] = {}
+    placed = circuit.each_ref.to_a
+    if placed.empty?
+      circuit.each_net { |net| (net.name.split(",") & %w(VDD VSS)).each { |name| known[net.cluster_id] = name } }
+      next
+    end
+    %w(VDD VSS).each do |name|
+      pins = circuit.each_pin.map(&:id).select do |id|
+        circuit.net_for_pin(id) && placed.all? do |cell|
+          net = cell.net_for_pin(id)
+          net && supply[net.circuit.name][net.cluster_id] == name
+        end
+      end
+      next if pins.empty?
+      rail = circuit.net_for_pin(pins[0])
+      pins.drop(1).each do |id|
+        other = circuit.net_for_pin(id)
+        placed.each { |cell| cell.disconnect_pin(id) }
+        circuit.disconnect_pin(id)
+        circuit.remove_pin(id)
+        circuit.join_nets(rail, other) if other.cluster_id != rail.cluster_id
+      end
+      known[rail.cluster_id] = name
+    end
+  end
+end
+
+join_supplies(netlist)
+reference = []
+schematic.each_circuit { |c| reference << c.name }
+reference.each do |name|
+  schematic.flatten_circuit(name) unless name.casecmp($topcell) == 0 || named?(name, keep)
+end
+# The SPICE reader folds the reference's names to upper case; globs do not fold.
+globs($blank).each { |pattern| [pattern, pattern.upcase].uniq.each { |p| blank_circuit(p) } }
+align
+
+# W is the drawn fin's width.  A tight tolerance catches a missing fin.
+flavours.keys.product(%w(nmos pmos)).each do |name, kind|
+  %w(L W).each { |size| tolerance("#{kind}_#{name}", size, :absolute => 0.5.nm, :relative => 0.001) }
+end
+netlist.make_top_level_pins
+compare
